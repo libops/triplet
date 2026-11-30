@@ -9,41 +9,41 @@ ARG TARGETARCH
 # renovate: datasource=github-releases depName=libvips packageName=libvips/libvips
 ARG VIPS_VERSION=8.18.8
 ARG \
-    # renovate: datasource=repology depName=debian_13/build-essential
+    # renovate: datasource=deb depName=build-essential versioning=deb
     BUILD_ESSENTIAL_VERSION=12.12 \
-    # renovate: datasource=repology depName=debian_13/ca-certificates
-    CA_CERTIFICATES_VERSION=20250419 \
-    # renovate: datasource=repology depName=debian_13/curl
+    # renovate: datasource=deb depName=ca-certificates versioning=deb
+    CA_CERTIFICATES_VERSION=20250419+deb13u1 \
+    # renovate: datasource=deb depName=curl versioning=deb
     CURL_VERSION=8.14.1-2+deb13u7 \
-    # renovate: datasource=repology depName=debian_13/libcgif-dev
+    # renovate: datasource=deb depName=libcgif-dev versioning=deb
     LIBCGIF_DEV_VERSION=0.5.0-1 \
-    # renovate: datasource=repology depName=debian_13/libexpat1-dev
+    # renovate: datasource=deb depName=libexpat1-dev versioning=deb
     LIBEXPAT1_DEV_VERSION=2.9.0-1~deb13u1 \
-    # renovate: datasource=repology depName=debian_13/libglib2.0-dev
+    # renovate: datasource=deb depName=libglib2.0-dev versioning=deb
     LIBGLIB2_0_DEV_VERSION=2.84.4-3~deb13u5 \
-    # renovate: datasource=repology depName=debian_13/libimagequant-dev
+    # renovate: datasource=deb depName=libimagequant-dev versioning=deb
     LIBIMAGEQUANT_DEV_VERSION=2.18.0-1+b2 \
-    # renovate: datasource=repology depName=debian_13/libjpeg62-turbo-dev
+    # renovate: datasource=deb depName=libjpeg62-turbo-dev versioning=deb
     LIBJPEG62_TURBO_DEV_VERSION=1:2.1.5-4 \
-    # renovate: datasource=repology depName=debian_13/liblcms2-dev
+    # renovate: datasource=deb depName=liblcms2-dev versioning=deb
     LIBLCMS2_DEV_VERSION=2.16-2+deb13u2 \
-    # renovate: datasource=repology depName=debian_13/libopenjp2-7-dev
+    # renovate: datasource=deb depName=libopenjp2-7-dev versioning=deb
     LIBOPENJP2_7_DEV_VERSION=2.5.3-2.1~deb13u2 \
-    # renovate: datasource=repology depName=debian_13/libpng-dev
+    # renovate: datasource=deb depName=libpng-dev versioning=deb
     LIBPNG_DEV_VERSION=1.6.48-1+deb13u6 \
-    # renovate: datasource=repology depName=debian_13/libspng-dev
+    # renovate: datasource=deb depName=libspng-dev versioning=deb
     LIBSPNG_DEV_VERSION=0.7.4-2 \
-    # renovate: datasource=repology depName=debian_13/libtiff-dev
+    # renovate: datasource=deb depName=libtiff-dev versioning=deb
     LIBTIFF_DEV_VERSION=4.7.0-3+deb13u3 \
-    # renovate: datasource=repology depName=debian_13/libwebp-dev
+    # renovate: datasource=deb depName=libwebp-dev versioning=deb
     LIBWEBP_DEV_VERSION=1.5.0-0.1 \
-    # renovate: datasource=repology depName=debian_13/meson
+    # renovate: datasource=deb depName=meson versioning=deb
     MESON_VERSION=1.7.0-1 \
-    # renovate: datasource=repology depName=debian_13/ninja-build
+    # renovate: datasource=deb depName=ninja-build versioning=deb
     NINJA_BUILD_VERSION=1.12.1-1 \
-    # renovate: datasource=repology depName=debian_13/pkg-config
+    # renovate: datasource=deb depName=pkg-config versioning=deb
     PKG_CONFIG_VERSION=1.8.1-4 \
-    # renovate: datasource=repology depName=debian_13/python3
+    # renovate: datasource=deb depName=python3 versioning=deb
     PYTHON3_VERSION=3.13.5-1
 
 RUN NINJA_BUILD_VERSION_HACK="${NINJA_BUILD_VERSION}$([ "${TARGETARCH}" = "arm64" ] && echo "+b1" || echo "")" && \
@@ -155,36 +155,36 @@ ENV TRIPLET_PUBLIC_BASE_URL=http://localhost:8080
 ENV MALLOC_ARENA_MAX=2
 
 ARG \
-    # renovate: datasource=repology depName=debian_13/ca-certificates
-    RUNTIME_CA_CERTIFICATES_VERSION=20250419 \
-    # renovate: datasource=repology depName=debian_13/libcgif0
+    # renovate: datasource=deb depName=ca-certificates versioning=deb
+    RUNTIME_CA_CERTIFICATES_VERSION=20250419+deb13u1 \
+    # renovate: datasource=deb depName=libcgif0 versioning=deb
     LIBCGIF0_VERSION=0.5.0-1 \
-    # renovate: datasource=repology depName=debian_13/libexpat1
+    # renovate: datasource=deb depName=libexpat1 versioning=deb
     LIBEXPAT1_VERSION=2.9.0-1~deb13u1 \
-    # renovate: datasource=repology depName=debian_13/libglib2.0-0t64
+    # renovate: datasource=deb depName=libglib2.0-0t64 versioning=deb
     LIBGLIB2_0_0T64_VERSION=2.84.4-3~deb13u5 \
-    # renovate: datasource=repology depName=debian_13/libimagequant0
+    # renovate: datasource=deb depName=libimagequant0 versioning=deb
     LIBIMAGEQUANT0_VERSION=2.18.0-1+b2 \
-    # renovate: datasource=repology depName=debian_13/libjpeg62-turbo
+    # renovate: datasource=deb depName=libjpeg62-turbo versioning=deb
     LIBJPEG62_TURBO_VERSION=1:2.1.5-4 \
-    # renovate: datasource=repology depName=debian_13/liblcms2-2
+    # renovate: datasource=deb depName=liblcms2-2 versioning=deb
     LIBLCMS2_2_VERSION=2.16-2+deb13u2 \
-    # renovate: datasource=repology depName=debian_13/libopenjp2-7
+    # renovate: datasource=deb depName=libopenjp2-7 versioning=deb
     LIBOPENJP2_7_VERSION=2.5.3-2.1~deb13u2 \
-    # renovate: datasource=repology depName=debian_13/libpng16-16t64
+    # renovate: datasource=deb depName=libpng16-16t64 versioning=deb
     LIBPNG16_16T64_VERSION=1.6.48-1+deb13u6 \
-    # renovate: datasource=repology depName=debian_13/libspng0
+    # renovate: datasource=deb depName=libspng0 versioning=deb
     LIBSPNG0_VERSION=0.7.4-2 \
-    # renovate: datasource=repology depName=debian_13/libtiff6
+    # renovate: datasource=deb depName=libtiff6 versioning=deb
     LIBTIFF6_VERSION=4.7.0-3+deb13u3 \
-    # renovate: datasource=repology depName=debian_13/libwebp7
+    # renovate: datasource=deb depName=libwebp7 versioning=deb
     LIBWEBP7_VERSION=1.5.0-0.1 \
-    # renovate: datasource=repology depName=debian_13/libwebpdemux2
+    # renovate: datasource=deb depName=libwebpdemux2 versioning=deb
     LIBWEBPDEMUX2_VERSION=1.5.0-0.1 \
-    # renovate: datasource=repology depName=debian_13/libwebpmux3
+    # renovate: datasource=deb depName=libwebpmux3 versioning=deb
     LIBWEBPMUX3_VERSION=1.5.0-0.1 \
-    # renovate: datasource=repology depName=debian_13/zlib1g
-    ZLIB1G_VERSION=1:1.3.dfsg+really1.3.1-1+b1
+    # renovate: datasource=deb depName=zlib1g versioning=deb
+    ZLIB1G_VERSION=1:1.3.dfsg+really1.3.1-1+deb13u1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates="${RUNTIME_CA_CERTIFICATES_VERSION}" \

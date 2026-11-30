@@ -3,6 +3,17 @@
   extends: [
     'github>libops/renovate-config:default.json5',
   ],
+  packageRules: [
+    {
+      matchFileNames: ['Dockerfile'],
+      matchDatasources: ['deb'],
+      registryUrls: [
+        'https://deb.debian.org/debian?suite=trixie&components=main&binaryArch=amd64',
+        'https://deb.debian.org/debian?suite=trixie-updates&components=main&binaryArch=amd64',
+        'https://deb.debian.org/debian-security?suite=trixie-security&components=main&binaryArch=amd64',
+      ],
+    },
+  ],
   ignoreDeps: [
     'github.com/libops/govips/v2',
   ],
