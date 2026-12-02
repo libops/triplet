@@ -7,7 +7,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG TARGETARCH
 
 # renovate: datasource=github-releases depName=libvips packageName=libvips/libvips
-ARG VIPS_VERSION=8.18.8
+ARG VIPS_VERSION=8.19.0
 ARG \
     # renovate: datasource=deb depName=build-essential versioning=deb
     BUILD_ESSENTIAL_VERSION=12.12 \
