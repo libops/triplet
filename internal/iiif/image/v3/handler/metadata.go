@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 
 	gv "github.com/davidbyttow/govips/v2/vips"
@@ -17,6 +18,7 @@ const (
 	maxXMPBytes  = 1 << 20
 	maxXMPDepth  = 32
 	maxPNGChunks = 64
+	rdfNS        = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 	xmpRightsNS  = "http://ns.adobe.com/xap/1.0/rights/"
 )
 
@@ -27,6 +29,10 @@ func mmPerPixel(img *gv.ImageRef, path string) float64 {
 	if img.Format() == gv.ImageTypePNG {
 		return pixelSize(pngPixelsPerMM(path))
 	}
+	// Reading a missing field would leave a message in libvips' error buffer.
+	if !slices.Contains(img.GetFields(), "resolution-unit") {
+		return 0
+	}
 	if unit := img.GetString("resolution-unit"); unit != "in" && unit != "cm" {
 		return 0
 	}
@@ -36,7 +42,8 @@ func mmPerPixel(img *gv.ImageRef, path string) float64 {
 // pixelSize converts pixels per mm to mm per pixel, or 0 when they are not a
 // usable square resolution.
 func pixelSize(xres, yres float64) float64 {
-	if !(xres > 0) || !(yres > 0) || math.Abs(xres-yres) > 0.01*xres {
+	// Square pixels can differ slightly, because each axis is rounded on its own.
+	if !(xres > 0) || !(yres > 0) || math.Abs(xres-yres) > 0.001*xres {
 		return 0
 	}
 	scale := 1 / xres
@@ -97,36 +104,51 @@ func webStatementRights(xmp []byte) string {
 		return ""
 	}
 	dec := xml.NewDecoder(bytes.NewReader(xmp))
-	depth := 0
+	// Depths of the current element, rdf:RDF and an open xmpRights:WebStatement.
+	var depth, rdf, open int
+	var text []byte
 	for {
 		tok, err := dec.Token()
 		if err != nil {
 			return ""
 		}
 		switch t := tok.(type) {
-		case xml.EndElement:
-			depth--
 		case xml.StartElement:
 			if depth++; depth > maxXMPDepth {
 				return ""
 			}
-			for _, a := range t.Attr {
-				if a.Name.Space == xmpRightsNS && a.Name.Local == "WebStatement" {
-					if r, ok := types.NormalizeRights(a.Value); ok {
-						return r
+			if rdf == 0 && t.Name == (xml.Name{Space: rdfNS, Local: "RDF"}) {
+				rdf = depth
+			}
+			// Deeper ones describe something else, such as an ingredient in xmpMM:Pantry.
+			if rdf == 0 || depth <= rdf+1 {
+				for _, a := range t.Attr {
+					if isWebStatement(a.Name) {
+						if r, ok := types.NormalizeRights(a.Value); ok {
+							return r
+						}
 					}
 				}
 			}
-			if t.Name.Space == xmpRightsNS && t.Name.Local == "WebStatement" {
-				var value string
-				if err := dec.DecodeElement(&value, &t); err != nil {
-					return ""
-				}
-				depth--
-				if r, ok := types.NormalizeRights(value); ok {
+			if isWebStatement(t.Name) && (rdf == 0 || depth <= rdf+2) {
+				open, text = depth, nil
+			}
+		case xml.CharData:
+			if open != 0 && depth == open {
+				text = append(text, t...)
+			}
+		case xml.EndElement:
+			if depth == open {
+				if r, ok := types.NormalizeRights(string(text)); ok {
 					return r
 				}
+				open = 0
 			}
+			depth--
 		}
 	}
+}
+
+func isWebStatement(n xml.Name) bool {
+	return n.Space == xmpRightsNS && n.Local == "WebStatement"
 }

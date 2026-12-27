@@ -70,6 +70,7 @@ type cachedDimensions struct {
 	sourceInfo
 	size    int64
 	modTime time.Time
+	version string
 }
 
 const (
@@ -337,12 +338,13 @@ func (h *Handler) readSourceInfo(ctx context.Context, identifier string) (source
 	if h.maxSourceBytes > 0 && meta.Size > h.maxSourceBytes {
 		return sourceInfo{}, fmt.Errorf("source exceeds max_source_bytes %d", h.maxSourceBytes)
 	}
-	cacheableMeta := meta.Size > 0 || !meta.ModTime.IsZero()
+	// The size alone can't tell a replaced image or another caller's variant apart.
+	cacheableMeta := meta.Version != "" || !meta.ModTime.IsZero()
 	if h.infoCacheEnabled && cacheableMeta {
 		h.infoCacheMu.RLock()
 		entry, ok := h.infoCache[identifier]
 		h.infoCacheMu.RUnlock()
-		if ok && entry.size == meta.Size && entry.modTime.Equal(meta.ModTime) {
+		if ok && entry.size == meta.Size && entry.modTime.Equal(meta.ModTime) && entry.version == meta.Version {
 			return entry.sourceInfo, nil
 		}
 	}
@@ -410,6 +412,7 @@ func (h *Handler) readSourceInfo(ctx context.Context, identifier string) (source
 			sourceInfo: info,
 			size:       meta.Size,
 			modTime:    meta.ModTime,
+			version:    meta.Version,
 		}
 		h.infoCacheMu.Unlock()
 	}

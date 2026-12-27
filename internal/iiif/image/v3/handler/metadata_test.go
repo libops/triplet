@@ -2,12 +2,15 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"hash/crc32"
 	"image"
 	"image/jpeg"
 	"image/png"
+	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,6 +22,7 @@ import (
 	"github.com/libops/triplet/internal/iiif/image/v3/pipeline"
 	"github.com/libops/triplet/internal/iiif/image/v3/schema"
 	"github.com/libops/triplet/internal/iiif/image/v3/types"
+	"github.com/libops/triplet/internal/storage"
 )
 
 // tiffSpec describes a 2x2 grayscale TIFF; zero values omit the tag.
@@ -157,6 +161,7 @@ func TestMMPerPixel(t *testing.T) {
 		{"tiff 72 dpi", "a.tif", buildTIFF(tiffSpec{xres: 72, yres: 72, unit: 2}), 0.3527778},
 		{"tiff no resolution", "a.tif", buildTIFF(tiffSpec{}), 0},
 		{"tiff unit none", "a.tif", buildTIFF(tiffSpec{xres: 400, yres: 400, unit: 1}), 0},
+		{"tiff axes rounded separately", "a.tif", buildTIFF(tiffSpec{xres: 10000, yres: 10001, unit: 3}), 0.001},
 		{"tiff non-square pixels", "a.tif", buildTIFF(tiffSpec{xres: 400, yres: 200, unit: 2}), 0},
 		{"jpeg dots per inch", "a.jpg", jfifJPEG(t, 1, 300, 300), 0.08466667},
 		{"jpeg dots per cm", "a.jpg", jfifJPEG(t, 2, 100, 100), 0.1},
@@ -166,6 +171,7 @@ func TestMMPerPixel(t *testing.T) {
 		{"png unknown unit", "a.png", pngWithPHYs(t, 3000, 3000, 0), 0},
 		{"png without pHYs", "a.png", pngWithPHYs(t, 0, 0, 0), 0},
 		{"png non-square pixels", "a.png", pngWithPHYs(t, 10000, 5000, 1), 0},
+		{"png nearly square pixels", "a.png", pngWithPHYs(t, 10000, 9950, 1), 0},
 		{"png zero resolution", "a.png", pngWithPHYs(t, 10000, 0, 1), 0},
 	}
 	for _, tc := range cases {
@@ -185,6 +191,25 @@ func TestMMPerPixel(t *testing.T) {
 		})
 	}
 }
+
+// A leftover message would show up in the next, unrelated libvips error.
+func TestMMPerPixelLeavesNoVipsError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.tif")
+	if err := os.WriteFile(path, buildTIFF(tiffSpec{xres: 400, yres: 400, unit: 1}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	img, err := gv.LoadImageFromFileDirect(path, gv.NewImportParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer img.Close()
+	mmPerPixel(img, path)
+	_, err = gv.LoadImageFromFileDirect(filepath.Join(t.TempDir(), "missing.tif"), gv.NewImportParams())
+	if err == nil || strings.Contains(err.Error(), "resolution-unit") {
+		t.Fatalf("error of a later load = %v", err)
+	}
+}
+
 func TestWebStatementRights(t *testing.T) {
 	const ns = `xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/"`
 	cases := []struct {
@@ -199,8 +224,10 @@ func TestWebStatementRights(t *testing.T) {
 		{"wrong namespace", xmpPacket(`<rdf:Description rdf:about="" xmlns:x="http://example.org/ns/"><x:WebStatement>https://creativecommons.org/licenses/by/4.0/</x:WebStatement></rdf:Description>`), ""},
 		{"absent", xmpPacket(`<rdf:Description rdf:about=""/>`), ""},
 		{"second statement wins", xmpPacket(`<rdf:Description rdf:about="" ` + ns + `><xmpRights:WebStatement>https://example.org/terms</xmpRights:WebStatement></rdf:Description><rdf:Description rdf:about="" ` + ns + ` xmpRights:WebStatement="http://rightsstatements.org/vocab/UND/1.0/"/>`), "http://rightsstatements.org/vocab/UND/1.0/"},
-		{"nested within depth limit", xmpPacket(strings.Repeat("<a>", 20) + `<rdf:Description rdf:about="" ` + ns + ` xmpRights:WebStatement="http://rightsstatements.org/vocab/UND/1.0/"/>` + strings.Repeat("</a>", 20)), "http://rightsstatements.org/vocab/UND/1.0/"},
-		{"nested beyond depth limit", xmpPacket(strings.Repeat("<a>", 40) + `<rdf:Description rdf:about="" ` + ns + ` xmpRights:WebStatement="http://rightsstatements.org/vocab/UND/1.0/"/>` + strings.Repeat("</a>", 40)), ""},
+		{"within depth limit", strings.Repeat("<a>", 20) + xmpPacket(`<rdf:Description rdf:about="" `+ns+` xmpRights:WebStatement="http://rightsstatements.org/vocab/UND/1.0/"/>`) + strings.Repeat("</a>", 20), "http://rightsstatements.org/vocab/UND/1.0/"},
+		{"beyond depth limit", strings.Repeat("<a>", 40) + xmpPacket(`<rdf:Description rdf:about="" `+ns+` xmpRights:WebStatement="http://rightsstatements.org/vocab/UND/1.0/"/>`) + strings.Repeat("</a>", 40), ""},
+		{"beyond depth limit inside the property", xmpPacket(`<rdf:Description rdf:about="" ` + ns + `><xmpRights:WebStatement>https://creativecommons.org/licenses/by/4.0/` + strings.Repeat("<a>", 40) + strings.Repeat("</a>", 40) + `</xmpRights:WebStatement></rdf:Description>`), ""},
+		{"ingredient's license", xmpPacket(`<rdf:Description rdf:about="" xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/" ` + ns + `><xmpMM:Pantry><rdf:Bag><rdf:li xmpRights:WebStatement="https://creativecommons.org/licenses/by/4.0/"/><rdf:li rdf:parseType="Resource"><xmpRights:WebStatement>https://creativecommons.org/licenses/by/4.0/</xmpRights:WebStatement></rdf:li></rdf:Bag></xmpMM:Pantry></rdf:Description>`), ""},
 		{"not xml", "\x00\x01 not xml", ""},
 		{"empty", "", ""},
 	}
@@ -255,6 +282,56 @@ func TestInfoJSONRightsFromOversizedXMP(t *testing.T) {
 		if rights, _ := doc["rights"].(string); rights != tc.want {
 			t.Errorf("%s: rights = %q, want %q", tc.name, rights, tc.want)
 		}
+	}
+}
+
+// changingSource serves whatever image and metadata it currently holds.
+type changingSource struct {
+	data []byte
+	meta storage.Meta
+}
+
+type nopCloser struct{ io.ReadSeeker }
+
+func (nopCloser) Close() error { return nil }
+
+func (s *changingSource) Open(context.Context, string) (io.ReadSeekCloser, storage.Meta, error) {
+	return nopCloser{bytes.NewReader(s.data)}, s.meta, nil
+}
+
+func TestInfoCacheFollowsSourceVersion(t *testing.T) {
+	image := func(license string) []byte {
+		return buildTIFF(tiffSpec{xmp: xmpPacket(`<rdf:Description xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/" xmpRights:WebStatement="` + license + `"/>`)})
+	}
+	first, second := image("http://creativecommons.org/licenses/by/4.0/"), image("http://creativecommons.org/licenses/nd/1.0/")
+	if len(first) != len(second) {
+		t.Fatalf("sizes differ: %d and %d", len(first), len(second))
+	}
+	for _, tc := range []struct {
+		name          string
+		before, after string
+		want          string
+	}{
+		{"same ETag", "http:etag:a", "http:etag:a", "http://creativecommons.org/licenses/by/4.0/"},
+		{"new ETag, same size", "http:etag:a", "http:etag:b", "http://creativecommons.org/licenses/nd/1.0/"},
+		{"no ETag or date", "", "", "http://creativecommons.org/licenses/nd/1.0/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &changingSource{first, storage.Meta{Size: int64(len(first)), Version: tc.before}}
+			h := New("/iiif/3", "http://example.test", src, pipeline.New(src, pipeline.Limits{}), cache.Noop{}, nil, "", nil, nil,
+				types.Limits{}, types.InfoMetadata{RightsFromWebStatement: true}, true, 0, 0, 1, slog.New(slog.DiscardHandler))
+			if _, err := h.readSourceInfo(context.Background(), "a"); err != nil {
+				t.Fatal(err)
+			}
+			src.data, src.meta.Version = second, tc.after
+			info, err := h.readSourceInfo(context.Background(), "a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.rights != tc.want {
+				t.Fatalf("rights = %q, want %q", info.rights, tc.want)
+			}
+		})
 	}
 }
 
