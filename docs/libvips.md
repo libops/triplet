@@ -42,7 +42,7 @@ conversion while still stripping export metadata where supported. See
 | Option | What it enables | libvips implication |
 |---|---|---|
 | `cgif` | Native GIF save support in libvips. | Required for IIIF `gif` response/output without ImageMagick. |
-| `exif` | Exif parsing and rewriting through libexif. | Required to turn JPEG, PNG and WebP sources upright by their Exif orientation. With `color_management: preserve`, libvips rewrites the Exif block of a derivative: orientation 1 and the derivative's size, other fields kept. |
+| `exif` | Exif parsing and rewriting through libexif. | Required to turn JPEG, PNG and WebP sources upright by their Exif orientation. (Without one, and without a TIFF Orientation tag, Triplet uses an XMP `tiff:Orientation` in the first 1 MiB of the packet.) With `color_management: preserve`, libvips rewrites the Exif block of a derivative: orientation 1 and the derivative's size, other fields kept. |
 | `imagequant` | Palette quantization support. | Required for native `gifsave_buffer`; also improves palette output quality. |
 | `jpeg` | JPEG load/save. | Required for common IIIF JPEG source and derivative traffic. |
 | `lcms` | Little CMS color management. | Required for optional ICC normalization. The default path preserves embedded profiles without converting unless normalization is configured. |

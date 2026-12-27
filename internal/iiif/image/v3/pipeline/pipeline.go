@@ -202,6 +202,9 @@ func (p *Pipeline) Transform(ctx context.Context, req parse.Request, w io.Writer
 		}
 		regionW, regionH = img.Width(), img.Height()
 	}
+	if err := cleanMetadata(img, orientation != 1, p.options.ColorManagement == "preserve"); err != nil {
+		return Result{}, err
+	}
 	if outW != regionW || outH != regionH {
 		scaleX := float64(outW) / float64(regionW)
 		scaleY := float64(outH) / float64(regionH)

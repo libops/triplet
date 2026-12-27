@@ -45,8 +45,31 @@ static int triplet_jp2ksave(void *image, const char *filename) {
 	return vips_jp2ksave((VipsImage *)image, filename, NULL);
 }
 
-static void triplet_set_blob(void *image, const char *name, const void *data, size_t length) {
-	vips_image_set_blob_copy((VipsImage *)image, name, data, length);
+static size_t triplet_blob_size(void *image, const char *name, int *found) {
+	const void *data;
+	size_t length = 0;
+
+	*found = vips_image_get_typeof((VipsImage *)image, name) == VIPS_TYPE_BLOB &&
+		!vips_image_get_blob((VipsImage *)image, name, &data, &length);
+	return length;
+}
+
+static int triplet_replace_in_blob(void *image, const char *name, size_t start, size_t end, char value) {
+	const char *data;
+	char *copy;
+	size_t length;
+
+	if (vips_image_get_blob((VipsImage *)image, name, (const void **)&data, &length))
+		return -1;
+	if (start >= end || end > length || !(copy = g_try_malloc(length))) {
+		vips_error("triplet", "unable to replace part of %s", name);
+		return -1;
+	}
+	memcpy(copy, data, start);
+	copy[start] = value;
+	memcpy(copy + start + 1, data + end, length - end);
+	vips_image_set_blob((VipsImage *)image, name, (VipsCallbackFn)vips_area_free_cb, copy, length - (end - start) + 1);
+	return 0;
 }
 
 static void triplet_remove_field(void *image, const char *name) {
@@ -251,15 +274,27 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// setBlob replaces a metadata blob of img. The pinned govips' SetBlob passes
-// the slice header instead of its bytes (fixed upstream in davidbyttow/govips#549).
-func setBlob(img *gv.ImageRef, name string, data []byte) {
-	if len(data) == 0 {
-		return
-	}
+// blobSize returns the size of a metadata blob of img, or -1 when it has none.
+func blobSize(img *gv.ImageRef, name string) int {
 	cname := C.CString(name)
 	defer C.free(unsafe.Pointer(cname))
-	C.triplet_set_blob(imagePtr(img), cname, unsafe.Pointer(&data[0]), C.size_t(len(data)))
+	var found C.int
+	size := C.triplet_blob_size(imagePtr(img), cname, &found)
+	if found == 0 {
+		return -1
+	}
+	return int(size)
+}
+
+// replaceInBlob replaces the bytes start to end of a metadata blob of img with
+// value. It makes one copy of the blob, outside Go's heap.
+func replaceInBlob(img *gv.ImageRef, name string, start, end int, value byte) error {
+	cname := C.CString(name)
+	defer C.free(unsafe.Pointer(cname))
+	if C.triplet_replace_in_blob(imagePtr(img), cname, C.size_t(start), C.size_t(end), C.char(value)) != 0 {
+		return vipsSaveError("replace in " + name)
+	}
+	return nil
 }
 
 // removeField removes a metadata field of img, if it has it.

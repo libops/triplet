@@ -16,8 +16,11 @@ import (
 const (
 	maxXMPBytes = 1 << 20
 	maxXMPDepth = 32
-	rdfNS       = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-	xmpTIFFNS   = "http://ns.adobe.com/tiff/1.0/"
+	// libvips loads images with other Exif sizes, but can't save them.
+	minExifBytes = 4
+	maxExifBytes = 8 << 20
+	rdfNS        = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+	xmpTIFFNS    = "http://ns.adobe.com/tiff/1.0/"
 )
 
 // Orientation returns the source's orientation (1–8), or 1, read like
@@ -204,27 +207,42 @@ func storedRegion(orientation, w, h, left, top, rw, rh int) (int, int, int, int)
 	}
 }
 
-// applyOrientation turns img upright and sets its orientation to 1 everywhere
-// it is stored, so viewers don't turn it a second time.
+// applyOrientation turns img upright.
 func applyOrientation(img *gv.ImageRef, orientation int) error {
 	if img.Orientation() != orientation { // it came from XMP
 		if err := img.SetOrientation(orientation); err != nil {
 			return tvips.Wrap("govips set orientation", err)
 		}
 	}
-	if err := img.AutoRotate(); err != nil {
-		return tvips.Wrap("govips autorotate", err)
+	return tvips.Wrap("govips autorotate", img.AutoRotate())
+}
+
+// cleanMetadata makes the metadata of the upright img fit for a derivative; keep
+// is whether that has any. libvips itself sets the Exif orientation to 1 on save.
+func cleanMetadata(img *gv.ImageRef, turned, keep bool) error {
+	var orientation, start, end int
+	if keep {
+		orientation, start, end = xmpOrientation(BlobPrefix(img, "xmp-data", maxXMPBytes))
+	}
+	oldThumbnail := turned && keep // still turned as stored
+	// Even a save that strips metadata can fail on these.
+	exifSize := blobSize(img, "exif-data")
+	badExif := exifSize >= 0 && (exifSize < minExifBytes || exifSize > maxExifBytes)
+	if !oldThumbnail && !badExif && orientation <= 1 {
+		return nil
 	}
 	// A private copy: libvips' operation cache may share img with other requests.
 	if err := img.RemoveOrientation(); err != nil {
 		return tvips.Wrap("govips remove orientation", err)
 	}
-	// The Exif thumbnail is still turned as stored.
-	removeField(img, "jpeg-thumbnail-data")
-	// libvips updates the Exif block when it saves, but not the XMP packet.
-	if v, start, end := xmpOrientation(BlobPrefix(img, "xmp-data", maxXMPBytes)); v > 1 {
-		xmp := img.GetBlob("xmp-data")
-		setBlob(img, "xmp-data", slices.Concat(xmp[:start], []byte("1"), xmp[end:]))
+	if oldThumbnail {
+		removeField(img, "jpeg-thumbnail-data")
+	}
+	if badExif {
+		removeField(img, "exif-data")
+	}
+	if orientation > 1 {
+		return replaceInBlob(img, "xmp-data", start, end, '1')
 	}
 	return nil
 }

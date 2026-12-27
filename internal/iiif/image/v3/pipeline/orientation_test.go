@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -360,7 +363,100 @@ func TestTransformPrefersExifOverXMP(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "both.jpg"), jpg, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	checkOrientedBlocks(t, New(op, Limits{}), "both.jpg")
+	p := New(op, Limits{})
+	checkOrientedBlocks(t, p, "both.jpg")
+	checkXMPSaysUpright(t, p, "both.jpg")
+}
+
+// checkXMPSaysUpright checks a derivative of a source with xmpPacket(o, false).
+func checkXMPSaysUpright(t *testing.T, p *Pipeline, name string) {
+	t.Helper()
+	out := derivative(t, p, name)
+	defer out.Close()
+	if got, want := string(out.GetBlob("xmp-data")), xmpPacket(1, false); got != want {
+		t.Fatalf("%s: derivative XMP = %s, want %s", name, got, want)
+	}
+}
+
+// libvips loads these sources but can't save their Exif block.
+func TestTransformDropsUnusableExif(t *testing.T) {
+	root := t.TempDir()
+	op, err := storage.NewFileOpener(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := gv.NewImageFromBuffer(storedGridJPEG(t, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer img.Close()
+	webp, _, err := img.ExportWebp(&gv.WebpExportParams{Lossless: true, StripMetadata: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	png, _, err := img.ExportPng(&gv.PngExportParams{StripMetadata: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{
+		"short.webp": withWebPExif(webp, 3*block, 2*block, []byte("abc")),
+		"huge.png":   withPNGExif(png, append([]byte("II*\x00\x08\x00\x00\x00"), make([]byte, maxExifBytes)...)),
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range []string{"preserve", "normalize", "none"} {
+			p := New(op, Limits{}, Options{ColorManagement: mode})
+			checkOrientedBlocks(t, p, name)
+			for _, format := range []string{"jpg", "png", "webp", "tif", "gif", "jp2", "pdf"} {
+				if _, err := p.Transform(context.Background(), mustParseImageRequest(t, name+"/full/max/0/default."+format), io.Discard); err != nil {
+					t.Errorf("%s, %s to %s: %v", mode, name, format, err)
+				}
+			}
+		}
+	}
+}
+
+func TestReplaceInBlob(t *testing.T) {
+	img, err := gv.NewImageFromBuffer(withXMP(storedGridJPEG(t, 1), "before  6  after"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer img.Close()
+	if err := replaceInBlob(img, "xmp-data", 6, 11, '1'); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(img.GetBlob("xmp-data")); got != "before1after" {
+		t.Fatalf("blob = %q", got)
+	}
+	if err := replaceInBlob(img, "xmp-data", 6, 100, '1'); err == nil {
+		t.Fatal("a range beyond the end should fail")
+	}
+	if err := replaceInBlob(img, "no-such-blob", 0, 1, '1'); err == nil {
+		t.Fatal("a missing blob should fail")
+	}
+}
+
+// withWebPExif adds an EXIF chunk to a w×h WebP that has only image chunks.
+func withWebPExif(webp []byte, w, h int, exif []byte) []byte {
+	chunk := func(id string, data []byte) []byte {
+		c := append(binary.LittleEndian.AppendUint32([]byte(id), uint32(len(data))), data...)
+		return append(c, make([]byte, len(data)%2)...)
+	}
+	vp8x := make([]byte, 10)
+	vp8x[0] = 1 << 3 // has Exif
+	vp8x[4], vp8x[7] = byte(w-1), byte(h-1)
+	body := slices.Concat([]byte("WEBP"), chunk("VP8X", vp8x), webp[12:], chunk("EXIF", exif))
+	return append(binary.LittleEndian.AppendUint32([]byte("RIFF"), uint32(len(body))), body...)
+}
+
+// withPNGExif inserts an eXIf chunk after the header.
+func withPNGExif(png, exif []byte) []byte {
+	const afterIHDR = 8 + 25
+	chunk := binary.BigEndian.AppendUint32(nil, uint32(len(exif)))
+	chunk = append(append(chunk, "eXIf"...), exif...)
+	chunk = binary.BigEndian.AppendUint32(chunk, crc32.ChecksumIEEE(chunk[4:]))
+	return slices.Concat(png[:afterIHDR], chunk, png[afterIHDR:])
 }
 
 // libvips reports a missing TIFF Orientation tag as 1, so for TIFF the XMP
@@ -381,11 +477,10 @@ func TestTransformAppliesXMPOrientationOfTIFF(t *testing.T) {
 		{"xmp-only.tif", 6, false, 6},
 		{"tag-and-xmp.tif", 1, true, 6},
 	} {
-		img, err := gv.NewImageFromBuffer(storedGridJPEG(t, tc.stored))
+		img, err := gv.NewImageFromBuffer(withXMP(storedGridJPEG(t, tc.stored), xmpPacket(tc.xmpValue, false)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		setBlob(img, "xmp-data", []byte(xmpPacket(tc.xmpValue, false)))
 		tif, _, err := img.ExportTiff(gv.NewTiffExportParams())
 		img.Close()
 		if err != nil {
@@ -402,6 +497,7 @@ func TestTransformAppliesXMPOrientationOfTIFF(t *testing.T) {
 			t.Fatalf("%s: tiffHasOrientationTag = %t", tc.name, got)
 		}
 		checkOrientedBlocks(t, p, tc.name)
+		checkXMPSaysUpright(t, p, tc.name)
 	}
 }
 
@@ -555,6 +651,22 @@ func TestTransformKeepsOtherExifFields(t *testing.T) {
 	}
 }
 
+// withExifThumbnail inserts an Exif segment with an orientation and a thumbnail.
+func withExifThumbnail(jpg []byte, orientation int, thumbnail []byte) []byte {
+	b := []byte("Exif\x00\x00II*\x00\x08\x00\x00\x00")
+	const ifd1 = 8 + 2 + 12 + 4
+	const data = ifd1 + 2 + 3*12 + 4
+	for _, v := range []any{
+		uint16(1), uint16(0x0112), uint16(3), uint32(1), uint32(orientation), uint32(ifd1),
+		uint16(3), uint16(0x0103), uint16(3), uint32(1), uint32(6), // JPEG compression
+		uint16(0x0201), uint16(4), uint32(1), uint32(data),
+		uint16(0x0202), uint16(4), uint32(1), uint32(len(thumbnail)), uint32(0),
+	} {
+		b, _ = binary.Append(b, binary.LittleEndian, v)
+	}
+	return withAPP1(jpg, append(b, thumbnail...))
+}
+
 // The thumbnail isn't turned with the image, so a turned derivative has none.
 func TestTransformDropsThumbnailOfTurnedJPEG(t *testing.T) {
 	root := t.TempDir()
@@ -564,19 +676,7 @@ func TestTransformDropsThumbnailOfTurnedJPEG(t *testing.T) {
 	}
 	p := New(op, Limits{})
 	for _, o := range []int{1, 6} {
-		src, err := gv.NewImageFromBuffer(storedGridJPEG(t, o))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := src.SetOrientation(o); err != nil {
-			t.Fatal(err)
-		}
-		setBlob(src, "jpeg-thumbnail-data", storedGridJPEG(t, o))
-		jpg, _, err := src.ExportJpeg(&gv.JpegExportParams{Quality: 95})
-		src.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
+		jpg := withExifThumbnail(storedGridJPEG(t, o), o, storedGridJPEG(t, o))
 		name := fmt.Sprintf("thumb%d.jpg", o)
 		if err := os.WriteFile(filepath.Join(root, name), jpg, 0o600); err != nil {
 			t.Fatal(err)
