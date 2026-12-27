@@ -104,8 +104,9 @@ func webStatementRights(xmp []byte) string {
 		return ""
 	}
 	dec := xml.NewDecoder(bytes.NewReader(xmp))
-	// Depths of the current element, rdf:RDF and an open xmpRights:WebStatement.
-	var depth, rdf, open int
+	// Depths of the current element, rdf:RDF, the node that holds the statement's
+	// value (the property or its rdf:Description) and the element with its text.
+	var depth, rdf, node, leaf int
 	var text []byte
 	for {
 		tok, err := dec.Token()
@@ -117,32 +118,45 @@ func webStatementRights(xmp []byte) string {
 			if depth++; depth > maxXMPDepth {
 				return ""
 			}
-			if rdf == 0 && t.Name == (xml.Name{Space: rdfNS, Local: "RDF"}) {
+			if rdf == 0 && t.Name == rdfName("RDF") {
 				rdf = depth
 			}
-			// Deeper ones describe something else, such as an ingredient in xmpMM:Pantry.
-			if rdf == 0 || depth <= rdf+1 {
-				for _, a := range t.Attr {
-					if isWebStatement(a.Name) {
-						if r, ok := types.NormalizeRights(a.Value); ok {
-							return r
-						}
+			// Deeper statements are about something else, such as an ingredient in xmpMM:Pantry.
+			isDescription := rdf != 0 && depth == rdf+1
+			isProperty := rdf != 0 && depth == rdf+2
+			inValue := false
+			switch {
+			case isProperty && isWebStatement(t.Name):
+				node, leaf, text, inValue = depth, depth, nil, true
+			case node != 0 && depth == node+1 && t.Name == rdfName("Description"):
+				node, inValue = depth, true
+			case node != 0 && depth == node+1 && t.Name == rdfName("value"):
+				leaf, text, inValue = depth, nil, true
+			}
+			for _, a := range t.Attr {
+				if (isDescription && isWebStatement(a.Name)) ||
+					(inValue && (a.Name == rdfName("resource") || a.Name == rdfName("value"))) {
+					if r, ok := types.NormalizeRights(a.Value); ok {
+						return r
 					}
 				}
 			}
-			if isWebStatement(t.Name) && (rdf == 0 || depth <= rdf+2) {
-				open, text = depth, nil
-			}
 		case xml.CharData:
-			if open != 0 && depth == open {
+			if leaf != 0 && depth == leaf {
 				text = append(text, t...)
 			}
 		case xml.EndElement:
-			if depth == open {
+			if depth == leaf {
 				if r, ok := types.NormalizeRights(string(text)); ok {
 					return r
 				}
-				open = 0
+				leaf = 0
+			}
+			if depth == node {
+				node = 0
+			}
+			if depth == rdf {
+				rdf = 0
 			}
 			depth--
 		}
@@ -151,4 +165,8 @@ func webStatementRights(xmp []byte) string {
 
 func isWebStatement(n xml.Name) bool {
 	return n.Space == xmpRightsNS && n.Local == "WebStatement"
+}
+
+func rdfName(local string) xml.Name {
+	return xml.Name{Space: rdfNS, Local: local}
 }

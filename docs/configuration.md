@@ -239,8 +239,14 @@ uses, so 400 dpi gives `0.0635`. It is rounded to 7 significant digits,
 because libvips computes the resolution in single precision. The service is
 omitted when the file has no resolution, an unknown unit (a TIFF resolution
 unit of "none", a JPEG that only gives an aspect ratio, a PNG `pHYs` chunk
-with unit 0), or non-square pixels. Image API 3.0 requires `id` and `type` on
-every service object, which the annex predates, so Triplet adds both.
+with unit 0), or non-square pixels (axes more than 0.1% apart). Image API 3.0
+requires `id` and `type` on every service object, which the annex predates, so
+Triplet adds both.
+
+The resolution is published as the file declares it. Cameras and image editors
+often write a nominal 72 dpi, which says nothing about the real size, so enable
+this option for scans and other images with a measured resolution.
+
 `info_rights_from_web_statement` reads the XMP `xmpRights:WebStatement` (the
 IPTC "Web Statement of Rights") and publishes it as `rights` only when it is a
 Creative Commons license or public domain URI (including jurisdiction ports

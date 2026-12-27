@@ -106,7 +106,7 @@ iiif:
     # Fill for transparent pixels and arbitrary-rotation corners in jpg/pdf
     # output: "#rgb", "#rrggbb" (quoted), or a CSS name. Omitted means black.
     # background_color: white
-    # Cache info.json dimensions by identifier plus source mtime/size.
+    # Cache info.json dimensions by identifier plus source mtime/size/version.
     info_dimension_cache: true
     # Publish source metadata in info.json (both default to false): the file's
     # resolution as a Physical Dimensions service, and an xmpRights:WebStatement
