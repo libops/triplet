@@ -71,7 +71,7 @@ func pngPixelsPerMM(path string) (float64, float64) {
 	if _, err := io.ReadFull(r, sig[:]); err != nil || string(sig[:]) != "\x89PNG\r\n\x1a\n" {
 		return 0, 0
 	}
-	// No limit needed: libvips has already read these chunks to open the image.
+	// No limit needed: libvips has already gone through these chunks to open the image.
 	for {
 		var head [8]byte
 		if _, err := io.ReadFull(r, head[:]); err != nil {
@@ -91,7 +91,14 @@ func pngPixelsPerMM(path string) (float64, float64) {
 			}
 			return float64(binary.BigEndian.Uint32(phys[:4])) / 1000, float64(binary.BigEndian.Uint32(phys[4:8])) / 1000
 		}
-		if _, err := r.Discard(size + 4); err != nil {
+		// Skip the data and checksum, without reading what isn't buffered yet.
+		skip := size + 4
+		if n := r.Buffered(); skip > n {
+			if _, err := f.Seek(int64(skip-n), io.SeekCurrent); err != nil {
+				return 0, 0
+			}
+			r.Reset(f)
+		} else if _, err := r.Discard(skip); err != nil {
 			return 0, 0
 		}
 	}
