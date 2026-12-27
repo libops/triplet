@@ -147,7 +147,8 @@ func (p *Pipeline) Transform(ctx context.Context, req parse.Request, w io.Writer
 	// Orientations 3-8 need rows out of order, which a sequential load can't serve.
 	if orientation > 2 && access == gv.AccessSequential {
 		img.Close()
-		params.Access.Set(gv.AccessRandom)
+		access = gv.AccessRandom
+		params.Access.Set(access)
 		if img, err = gv.LoadImageFromFileDirect(source.Path, params); err != nil {
 			return Result{}, WrapSourceLoadError("govips load", err)
 		}
@@ -177,7 +178,7 @@ func (p *Pipeline) Transform(ctx context.Context, req parse.Request, w io.Writer
 	if page > 0 {
 		img.Close()
 		params := gv.NewImportParams()
-		params.Access.Set(p.loadAccess(req))
+		params.Access.Set(access)
 		params.Page.Set(page)
 		img, err = gv.LoadImageFromFileDirect(source.Path, params)
 		if err != nil {

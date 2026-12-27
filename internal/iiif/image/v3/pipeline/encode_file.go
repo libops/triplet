@@ -48,6 +48,10 @@ static int triplet_jp2ksave(void *image, const char *filename) {
 static void triplet_set_blob(void *image, const char *name, const void *data, size_t length) {
 	vips_image_set_blob_copy((VipsImage *)image, name, data, length);
 }
+
+static void triplet_remove_field(void *image, const char *name) {
+	vips_image_remove((VipsImage *)image, name);
+}
 */
 import "C"
 
@@ -256,6 +260,13 @@ func setBlob(img *gv.ImageRef, name string, data []byte) {
 	cname := C.CString(name)
 	defer C.free(unsafe.Pointer(cname))
 	C.triplet_set_blob(imagePtr(img), cname, unsafe.Pointer(&data[0]), C.size_t(len(data)))
+}
+
+// removeField removes a metadata field of img, if it has it.
+func removeField(img *gv.ImageRef, name string) {
+	cname := C.CString(name)
+	defer C.free(unsafe.Pointer(cname))
+	C.triplet_remove_field(imagePtr(img), cname)
 }
 
 func imagePtr(img *gv.ImageRef) unsafe.Pointer {

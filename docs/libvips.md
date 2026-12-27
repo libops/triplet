@@ -42,6 +42,7 @@ conversion while still stripping export metadata where supported. See
 | Option | What it enables | libvips implication |
 |---|---|---|
 | `cgif` | Native GIF save support in libvips. | Required for IIIF `gif` response/output without ImageMagick. |
+| `exif` | Exif parsing and rewriting through libexif. | Required to turn JPEG, PNG and WebP sources upright by their Exif orientation. With `color_management: preserve`, libvips rewrites the Exif block of a derivative: orientation 1 and the derivative's size, other fields kept. |
 | `imagequant` | Palette quantization support. | Required for native `gifsave_buffer`; also improves palette output quality. |
 | `jpeg` | JPEG load/save. | Required for common IIIF JPEG source and derivative traffic. |
 | `lcms` | Little CMS color management. | Required for optional ICC normalization. The default path preserves embedded profiles without converting unless normalization is configured. |
@@ -72,7 +73,6 @@ vips:
 | `modules` | No dynamic libvips plugin modules loaded at runtime. | Improves container predictability and security; needed support is compiled in. |
 | `introspection` | No GObject introspection metadata. | Fine; govips uses cgo bindings, not runtime GIR metadata. |
 | `cfitsio` | No FITS astronomy image load/save. | Not needed unless serving FITS. |
-| `exif` | No libexif metadata support. | Reduces metadata parser surface. libvips still reads the TIFF Orientation tag; for JPEG, PNG and WebP, Triplet reads the orientation from the Exif block itself. Derivatives are turned upright with orientation 1; the other Exif fields are kept unchanged or stripped, depending on `color_management`. |
 | `fftw` | No FFT/frequency-domain operations. | Not used for IIIF resize/crop/encode. |
 | `fontconfig` | No font discovery. | Not needed while text rendering is disabled. |
 | `archive` | No archive-backed pyramid/deepzoom packaging. | Not used by current handlers. |

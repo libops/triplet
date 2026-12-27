@@ -8,8 +8,10 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	gv "github.com/davidbyttow/govips/v2/vips"
@@ -293,13 +295,8 @@ func TestTransformMarksOrientedJPEGUpright(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	exif := out.GetBlob("exif-data")
-	e, ok := exifOrientation(exif)
-	if !ok {
-		t.Fatalf("derivative has no Exif orientation entry (preserve keeps the Exif block)")
-	}
-	if got := e.get(exif); got != 1 {
-		t.Fatalf("derivative Exif orientation = %d, want 1", got)
+	if got := out.Orientation(); got != 1 {
+		t.Fatalf("derivative Exif orientation = %d, want 1 (0 is none)", got)
 	}
 }
 
@@ -318,10 +315,11 @@ func TestTransformAppliesLongExifOrientation(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkOrientedBlocks(t, p, name)
-			exif := derivativeBlob(t, p, name, "exif-data")
-			if e, ok := exifOrientation(exif); !ok || !e.long || e.get(exif) != 1 {
-				t.Fatalf("%s: derivative Exif orientation entry %+v, want a LONG 1", name, e)
+			out := derivative(t, p, name)
+			if got := out.Orientation(); got != 1 {
+				t.Fatalf("%s: derivative Exif orientation = %d, want 1 (0 is none)", name, got)
 			}
+			out.Close()
 		}
 	}
 }
@@ -342,9 +340,11 @@ func TestTransformAppliesXMPOrientation(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkOrientedBlocks(t, p, name)
-			if v, at := xmpOrientation(derivativeBlob(t, p, name, "xmp-data")); at < 0 || v != 1 {
-				t.Fatalf("%s: derivative XMP orientation %d (at %d), want 1", name, v, at)
+			out := derivative(t, p, name)
+			if got, want := string(out.GetBlob("xmp-data")), xmpPacket(1, element); got != want {
+				t.Fatalf("%s: derivative XMP = %s, want %s", name, got, want)
 			}
+			out.Close()
 		}
 	}
 }
@@ -426,9 +426,8 @@ func renameTIFFTag(t *testing.T, tif []byte, from, to uint16) []byte {
 	return nil
 }
 
-// derivativeBlob renders a full/max JPEG of name and returns one of its
-// metadata blobs.
-func derivativeBlob(t *testing.T, p *Pipeline, name, blob string) []byte {
+// derivative renders a full/max JPEG of name and loads it.
+func derivative(t *testing.T, p *Pipeline, name string) *gv.ImageRef {
 	t.Helper()
 	var buf bytes.Buffer
 	if _, err := p.Transform(context.Background(), mustParseImageRequest(t, name+"/full/max/0/default.jpg"), &buf); err != nil {
@@ -438,8 +437,7 @@ func derivativeBlob(t *testing.T, p *Pipeline, name, blob string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer out.Close()
-	return out.GetBlob(blob)
+	return out
 }
 
 // Full-region requests load sequentially, which can't feed a rotation of a
@@ -492,57 +490,183 @@ func TestStoredRegionMatchesDisplayToStored(t *testing.T) {
 	}
 }
 
-func TestExifOrientationIgnoresMalformedBlocks(t *testing.T) {
-	for _, exif := range [][]byte{nil, []byte("Exif\x00\x00"), []byte("Exif\x00\x00MM\x00\x2a\xff\xff\xff\xff"), []byte("XX\x00\x2a\x00\x00\x00\x08")} {
-		if _, ok := exifOrientation(exif); ok {
-			t.Fatalf("exifOrientation(%q) found an entry", exif)
+// A damaged Exif block must not stop the image from being served.
+func TestTransformIgnoresMalformedExif(t *testing.T) {
+	root := t.TempDir()
+	op, err := storage.NewFileOpener(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New(op, Limits{})
+	for i, exif := range []string{"Exif\x00\x00", "Exif\x00\x00MM\x00\x2a\xff\xff\xff\xff", "Exif\x00\x00XX\x00\x2a\x00\x00\x00\x08"} {
+		name := fmt.Sprintf("bad%d.jpg", i)
+		if err := os.WriteFile(filepath.Join(root, name), withAPP1(storedGridJPEG(t, 1), []byte(exif)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		checkOrientedBlocks(t, p, name)
+	}
+}
+
+// libvips rewrites the Exif block when it saves; under preserve the other
+// fields have to survive that.
+func TestTransformKeepsOtherExifFields(t *testing.T) {
+	root := t.TempDir()
+	op, err := storage.NewFileOpener(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := gv.NewImageFromBuffer(storedGridJPEG(t, 6))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	if err := src.SetOrientation(6); err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]string{
+		"exif-ifd0-Copyright":        "© Example Museum",
+		"exif-ifd0-Artist":           "A. Photographer",
+		"exif-ifd2-DateTimeOriginal": "2026:10:13 12:00:00",
+		"exif-ifd2-ExposureTime":     "1/125",
+	}
+	for k, v := range fields {
+		src.SetString(k, v)
+	}
+	jpg, _, err := src.ExportJpeg(&gv.JpegExportParams{Quality: 95})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "fields.jpg"), jpg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := New(op, Limits{})
+	checkOrientedBlocks(t, p, "fields.jpg")
+	in, err := gv.NewImageFromBuffer(jpg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out := derivative(t, p, "fields.jpg")
+	defer out.Close()
+	for k, v := range fields {
+		if got := out.GetString(k); got != in.GetString(k) || got == "" {
+			t.Errorf("%s = %q, source has %q (set to %q)", k, got, in.GetString(k), v)
 		}
 	}
 }
 
-func FuzzExifOrientation(f *testing.F) {
-	f.Add(withExifOrientation([]byte{0xFF, 0xD8}, 6, binary.BigEndian)[6:])
-	f.Add(withExifOrientation([]byte{0xFF, 0xD8}, 8, binary.LittleEndian)[12:])
-	f.Add(withExif([]byte{0xFF, 0xD8}, 6, binary.BigEndian, 4)[6:])
-	f.Fuzz(func(t *testing.T, exif []byte) {
-		if e, ok := exifOrientation(exif); ok {
-			_ = e.get(exif)
-			e.set(append([]byte(nil), exif...), 1)
+// The thumbnail isn't turned with the image, so a turned derivative has none.
+func TestTransformDropsThumbnailOfTurnedJPEG(t *testing.T) {
+	root := t.TempDir()
+	op, err := storage.NewFileOpener(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New(op, Limits{})
+	for _, o := range []int{1, 6} {
+		src, err := gv.NewImageFromBuffer(storedGridJPEG(t, o))
+		if err != nil {
+			t.Fatal(err)
 		}
-	})
+		if err := src.SetOrientation(o); err != nil {
+			t.Fatal(err)
+		}
+		setBlob(src, "jpeg-thumbnail-data", storedGridJPEG(t, o))
+		jpg, _, err := src.ExportJpeg(&gv.JpegExportParams{Quality: 95})
+		src.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("thumb%d.jpg", o)
+		if err := os.WriteFile(filepath.Join(root, name), jpg, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		checkOrientedBlocks(t, p, name)
+		out := derivative(t, p, name)
+		if got, want := len(out.GetBlob("jpeg-thumbnail-data")) > 0, o == 1; got != want {
+			t.Errorf("orientation %d: derivative has a thumbnail = %t, want %t", o, got, want)
+		}
+		out.Close()
+	}
 }
 
-func TestXMPOrientationResolvesNamespace(t *testing.T) {
+func TestTIFFHasOrientationTagRejectsHugeCount(t *testing.T) {
+	big := make([]byte, 64)
+	copy(big, "II+\x00\x08\x00\x00\x00\x10")
+	binary.LittleEndian.PutUint64(big[16:], math.MaxUint64)
+	path := filepath.Join(t.TempDir(), "big.tif")
+	if err := os.WriteFile(path, big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !tiffHasOrientationTag(path) {
+		t.Fatal("an unreadable directory should count as having the tag")
+	}
+}
+
+func TestXMPOrientation(t *testing.T) {
+	const (
+		tiffNS = `xmlns:tiff="http://ns.adobe.com/tiff/1.0/"`
+		own    = `<tiff:Orientation ` + tiffNS + `>6</tiff:Orientation>`
+	)
+	inRDF := func(s string) string {
+		return `<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">` + s + `</rdf:RDF>`
+	}
 	for _, tc := range []struct {
+		name string
 		xmp  string
 		want int
+		// upright is the packet with the orientation set to 1.
+		upright string
 	}{
-		{xmpPacket(6, false), 6},
-		{xmpPacket(8, true), 8},
-		{`<rdf:Description xmlns:t="http://ns.adobe.com/tiff/1.0/" t:Orientation="3"/>`, 3},
-		{`<x xmlns:t='http://ns.adobe.com/tiff/1.0/'><t:Orientation> 5 </t:Orientation></x>`, 5},
-		// The prefix is bound to another namespace, or not bound at all.
-		{`<rdf:Description xmlns:tiff="http://example.com/tiff/" tiff:Orientation="6"/>`, 0},
-		{`<rdf:Description tiff:Orientation="6"/>`, 0},
-		// Another property that ends in the same name.
-		{`<rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" xtiff:Orientation="6"/>`, 0},
+		{"attribute", xmpPacket(6, false), 6, xmpPacket(1, false)},
+		{"element", xmpPacket(8, true), 8, xmpPacket(1, true)},
+		{"namespace declared on the element", own, 6, `<tiff:Orientation ` + tiffNS + `>1</tiff:Orientation>`},
+		{"commented-out value first", inRDF(`<rdf:Description ` + tiffNS + `><!-- <tiff:Orientation>3</tiff:Orientation> --><tiff:Orientation>6</tiff:Orientation></rdf:Description>`), 6,
+			inRDF(`<rdf:Description ` + tiffNS + `><!-- <tiff:Orientation>3</tiff:Orientation> --><tiff:Orientation>1</tiff:Orientation></rdf:Description>`)},
+		{"only commented out", inRDF(`<rdf:Description ` + tiffNS + `><!-- <tiff:Orientation>3</tiff:Orientation> --></rdf:Description>`), 0, ""},
+		{"other prefix", `<a xmlns:t="http://ns.adobe.com/tiff/1.0/" t:Orientation="3"/>`, 3, `<a xmlns:t="http://ns.adobe.com/tiff/1.0/" t:Orientation="1"/>`},
+		{"default namespace", `<Orientation xmlns="http://ns.adobe.com/tiff/1.0/">5</Orientation>`, 5, `<Orientation xmlns="http://ns.adobe.com/tiff/1.0/">1</Orientation>`},
+		{"spaces", `<x xmlns:t='http://ns.adobe.com/tiff/1.0/'><t:Orientation> 5 </t:Orientation></x>`, 5, `<x xmlns:t='http://ns.adobe.com/tiff/1.0/'><t:Orientation>1</t:Orientation></x>`},
+		{"attribute after misleading ones", `<a b="tiff:Orientation='3'" ` + tiffNS + ` c = '="4"' tiff:Orientation = '7'/>`, 7, `<a b="tiff:Orientation='3'" ` + tiffNS + ` c = '="4"' tiff:Orientation = '1'/>`},
+		{"character reference and CDATA", `<x ` + tiffNS + `><tiff:Orientation>&#x20;<![CDATA[8]]></tiff:Orientation></x>`, 8, `<x ` + tiffNS + `><tiff:Orientation>1</tiff:Orientation></x>`},
+		{"ingredient before the image", inRDF(`<rdf:Description xmlns:p="http://example.com/p/"><p:Pantry><rdf:Bag><rdf:li><rdf:Description ` + tiffNS + ` tiff:Orientation="3"/></rdf:li></rdf:Bag></p:Pantry></rdf:Description><rdf:Description>` + own + `</rdf:Description>`), 6,
+			inRDF(`<rdf:Description xmlns:p="http://example.com/p/"><p:Pantry><rdf:Bag><rdf:li><rdf:Description ` + tiffNS + ` tiff:Orientation="3"/></rdf:li></rdf:Bag></p:Pantry></rdf:Description><rdf:Description><tiff:Orientation ` + tiffNS + `>1</tiff:Orientation></rdf:Description>`)},
+		{"prefix bound to another namespace", `<a xmlns:tiff="http://example.com/tiff/" tiff:Orientation="6"/>`, 0, ""},
+		{"unbound prefix", `<a tiff:Orientation="6"/>`, 0, ""},
+		{"similar name", `<a ` + tiffNS + ` tiff:OrientationX="6"/>`, 0, ""},
+		{"out of range", `<a ` + tiffNS + ` tiff:Orientation="9"/>`, 0, ""},
+		{"empty element", `<x ` + tiffNS + `><tiff:Orientation/></x>`, 0, ""},
+		{"beyond depth limit", strings.Repeat("<a>", 40) + own + strings.Repeat("</a>", 40), 0, ""},
+		{"not XML", "Orientation \x00\x01", 0, ""},
+		{"none", "", 0, ""},
 	} {
-		v, at := xmpOrientation([]byte(tc.xmp))
-		if at < 0 {
-			v = 0
-		}
-		if v != tc.want {
-			t.Errorf("xmpOrientation(%s) = %d, want %d", tc.xmp, v, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			v, start, end := xmpOrientation([]byte(tc.xmp))
+			if v != tc.want {
+				t.Fatalf("xmpOrientation = %d, want %d", v, tc.want)
+			}
+			if v == 0 {
+				return
+			}
+			if got := tc.xmp[:start] + "1" + tc.xmp[end:]; got != tc.upright {
+				t.Fatalf("upright packet = %s\nwant %s", got, tc.upright)
+			}
+		})
 	}
 }
 
 func FuzzXMPOrientation(f *testing.F) {
 	f.Add([]byte(xmpPacket(6, false)))
 	f.Add([]byte(xmpPacket(8, true)))
+	f.Add([]byte(`<a b="='" xmlns:t='http://ns.adobe.com/tiff/1.0/'><t:Orientation>&#x20;<!-- 3 --><![CDATA[8]]></t:Orientation></a>`))
 	f.Fuzz(func(t *testing.T, xmp []byte) {
-		if v, at := xmpOrientation(xmp); at >= 0 && (v < 1 || v > 8 || int(xmp[at]-'0') != v) {
-			t.Fatalf("xmpOrientation = %d at %d", v, at)
+		v, start, end := xmpOrientation(xmp)
+		if v == 0 {
+			return
+		}
+		upright := string(xmp[:start]) + "1" + string(xmp[end:])
+		if got, _, _ := xmpOrientation([]byte(upright)); got != 1 {
+			t.Fatalf("%q has orientation %d, but %q has %d", xmp, v, upright, got)
 		}
 	})
 }

@@ -1,50 +1,43 @@
 package pipeline
 
 import (
+	"bytes"
 	"encoding/binary"
+	"encoding/xml"
 	"os"
 	"regexp"
+	"slices"
+	"strings"
 
 	gv "github.com/davidbyttow/govips/v2/vips"
 	tvips "github.com/libops/triplet/internal/vips"
 )
 
+const (
+	maxXMPBytes = 1 << 20
+	maxXMPDepth = 32
+	rdfNS       = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+	xmpTIFFNS   = "http://ns.adobe.com/tiff/1.0/"
+)
+
 // Orientation returns the source's orientation (1–8), or 1, read like
 // Cantaloupe does: the TIFF/Exif Orientation tag, else XMP tiff:Orientation.
-// libvips sets the "orientation" field for TIFF; for JPEG, PNG and WebP it
-// needs libexif, which Triplet's build leaves out, so the Exif block is read
-// here. path is the source file, consulted only for a TIFF with an XMP
-// orientation, since libvips reports a missing TIFF tag as 1.
+// path is consulted only for a TIFF with an XMP orientation, since libvips
+// reports a missing TIFF tag as 1.
 func Orientation(img *gv.ImageRef, path string) int {
-	xmp := func() int {
-		if v, at := xmpOrientation(img.GetBlob("xmp-data")); at >= 0 {
-			return v
-		}
+	o := img.Orientation() // 0 when the source has none
+	isTIFF := img.Format() == gv.ImageTypeTIFF
+	if o > 8 || (o == 1 && !isTIFF) {
 		return 1
 	}
-	if img.Format() == gv.ImageTypeTIFF {
-		o := img.Orientation()
-		if o == 1 {
-			if v := xmp(); v != 1 && !tiffHasOrientationTag(path) {
-				return v
-			}
-		}
-		if o >= 1 && o <= 8 {
-			return o
-		}
-		return 1
-	}
-	if o := img.Orientation(); o >= 1 && o <= 8 {
+	if o > 1 {
 		return o
 	}
-	exif := img.GetBlob("exif-data")
-	if e, ok := exifOrientation(exif); ok {
-		if o := e.get(exif); o >= 1 && o <= 8 {
-			return o
-		}
+	v, _, _ := xmpOrientation(BlobPrefix(img, "xmp-data", maxXMPBytes))
+	if v == 0 || (isTIFF && tiffHasOrientationTag(path)) {
 		return 1
 	}
-	return xmp()
+	return v
 }
 
 // DisplaySize returns the size of img once its orientation is applied.
@@ -59,84 +52,72 @@ func displaySize(w, h, orientation int) (int, int) {
 	return w, h
 }
 
-// orientationEntry locates the Orientation value in an Exif block.
-type orientationEntry struct {
-	order binary.ByteOrder
-	at    int
-	// LONG or SLONG instead of SHORT: wrong, but found in the wild (Cantaloupe #548).
-	long bool
-}
+// xmlAttrValue matches the quoted attribute values of a well-formed start tag.
+var xmlAttrValue = regexp.MustCompile(`=\s*("[^"]*"|'[^']*')`)
 
-func (e orientationEntry) get(b []byte) int {
-	if e.long {
-		return int(int32(e.order.Uint32(b[e.at:])))
+// xmpOrientation returns the tiff:Orientation of an XMP packet, given as an
+// attribute or an element, and the byte range of its value; 0 when it has none.
+func xmpOrientation(xmp []byte) (value, start, end int) {
+	if !bytes.Contains(xmp, []byte("Orientation")) {
+		return 0, 0, 0
 	}
-	return int(int16(e.order.Uint16(b[e.at:])))
-}
-
-func (e orientationEntry) set(b []byte, v int) {
-	if e.long {
-		e.order.PutUint32(b[e.at:], uint32(v))
-	} else {
-		e.order.PutUint16(b[e.at:], uint16(v))
-	}
-}
-
-// exifOrientation finds the Orientation entry (tag 0x0112, one SHORT, SSHORT,
-// LONG or SLONG) in IFD0 of an Exif block, with or without the "Exif\0\0"
-// prefix.
-func exifOrientation(exif []byte) (orientationEntry, bool) {
-	base := 0
-	if len(exif) >= 6 && string(exif[:6]) == "Exif\x00\x00" {
-		base = 6
-	}
-	t := exif[base:]
-	if len(t) < 8 {
-		return orientationEntry{}, false
-	}
-	var order binary.ByteOrder
-	switch string(t[:2]) {
-	case "II":
-		order = binary.LittleEndian
-	case "MM":
-		order = binary.BigEndian
-	default:
-		return orientationEntry{}, false
-	}
-	ifd := int(order.Uint32(t[4:8]))
-	if ifd < 8 || ifd > len(t)-2 {
-		return orientationEntry{}, false
-	}
-	n := int(order.Uint16(t[ifd:]))
-	for i := 0; i < n && ifd+14+12*i <= len(t); i++ {
-		e := ifd + 2 + 12*i
-		if order.Uint16(t[e:]) != 0x0112 || order.Uint32(t[e+4:]) != 1 {
-			continue
+	dec := xml.NewDecoder(bytes.NewReader(xmp))
+	// Depths of the current element, rdf:RDF and an open tiff:Orientation.
+	var depth, rdf, open int
+	var text []byte
+	for {
+		at := int(dec.InputOffset())
+		tok, err := dec.Token()
+		if err != nil {
+			return 0, 0, 0
 		}
-		switch order.Uint16(t[e+2:]) {
-		case 3, 8: // SHORT, SSHORT
-			return orientationEntry{order: order, at: base + e + 8}, true
-		case 4, 9: // LONG, SLONG
-			return orientationEntry{order: order, at: base + e + 8, long: true}, true
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if depth++; depth > maxXMPDepth {
+				return 0, 0, 0
+			}
+			if rdf == 0 && t.Name == (xml.Name{Space: rdfNS, Local: "RDF"}) {
+				rdf = depth
+			}
+			// Deeper ones describe something else, such as an ingredient in xmpMM:Pantry.
+			if rdf == 0 || depth <= rdf+1 {
+				i := slices.IndexFunc(t.Attr, func(a xml.Attr) bool { return isXMPOrientation(a.Name) })
+				if i >= 0 {
+					// The decoder keeps the attributes in order but not their offsets.
+					m := xmlAttrValue.FindAllSubmatchIndex(xmp[at:dec.InputOffset()], -1)
+					if v := parseOrientation(t.Attr[i].Value); v != 0 && i < len(m) {
+						return v, at + m[i][2] + 1, at + m[i][3] - 1
+					}
+				}
+			}
+			if isXMPOrientation(t.Name) && (rdf == 0 || depth <= rdf+2) {
+				open, text, start = depth, nil, int(dec.InputOffset())
+			}
+		case xml.CharData:
+			if open != 0 && depth == open {
+				text = append(text, t...)
+			}
+		case xml.EndElement:
+			if depth == open {
+				if v := parseOrientation(string(text)); v != 0 {
+					return v, start, at
+				}
+				open = 0
+			}
+			depth--
 		}
 	}
-	return orientationEntry{}, false
 }
 
-// xmpTIFFNamespace finds the prefixes bound to the XMP TIFF namespace,
-// usually but not necessarily "tiff".
-var xmpTIFFNamespace = regexp.MustCompile(`xmlns:([A-Za-z_][\w.-]*)\s*=\s*["']http://ns\.adobe\.com/tiff/1\.0/["']`)
+func isXMPOrientation(n xml.Name) bool {
+	return n.Space == xmpTIFFNS && n.Local == "Orientation"
+}
 
-// xmpOrientation returns the TIFF-namespace Orientation value in an XMP
-// packet, as an attribute or an element, and the offset of its digit, or -1.
-func xmpOrientation(xmp []byte) (int, int) {
-	for _, ns := range xmpTIFFNamespace.FindAllSubmatch(xmp, 8) {
-		re := regexp.MustCompile(`[\s<]` + regexp.QuoteMeta(string(ns[1])) + `:Orientation\s*(?:=\s*["']|>)\s*([1-8])\s*["'<]`)
-		if m := re.FindSubmatchIndex(xmp); m != nil {
-			return int(xmp[m[2]] - '0'), m[2]
-		}
+func parseOrientation(s string) int {
+	if s = strings.TrimSpace(s); len(s) == 1 && s[0] >= '1' && s[0] <= '8' {
+		return int(s[0] - '0')
 	}
-	return 0, -1
+	return 0
 }
 
 // tiffHasOrientationTag reports whether IFD 0 of a classic or BigTIFF file has
@@ -185,7 +166,7 @@ func tiffHasOrientationTag(path string) bool {
 	} else {
 		n = int64(order.Uint64(c[:8]))
 	}
-	if n > 4096 {
+	if n < 0 || n > 4096 {
 		return true
 	}
 	entries := make([]byte, n*entrySize)
@@ -223,52 +204,27 @@ func storedRegion(orientation, w, h, left, top, rw, rh int) (int, int, int, int)
 	}
 }
 
-// applyOrientation turns img upright with the steps of libvips' autorot and
-// sets its orientation to 1 everywhere it is stored, so viewers don't turn it
-// a second time.
+// applyOrientation turns img upright and sets its orientation to 1 everywhere
+// it is stored, so viewers don't turn it a second time.
 func applyOrientation(img *gv.ImageRef, orientation int) error {
-	angle, flip := gv.Angle0, false
-	switch orientation {
-	case 2:
-		flip = true
-	case 3:
-		angle = gv.Angle180
-	case 4:
-		angle, flip = gv.Angle180, true
-	case 5:
-		angle, flip = gv.Angle90, true
-	case 6:
-		angle = gv.Angle90
-	case 7:
-		angle, flip = gv.Angle270, true
-	case 8:
-		angle = gv.Angle270
-	}
-	if angle != gv.Angle0 {
-		if err := img.Rotate(angle); err != nil {
-			return tvips.Wrap("govips rotate", err)
+	if img.Orientation() != orientation { // it came from XMP
+		if err := img.SetOrientation(orientation); err != nil {
+			return tvips.Wrap("govips set orientation", err)
 		}
 	}
-	if flip {
-		if err := img.Flip(gv.DirectionHorizontal); err != nil {
-			return tvips.Wrap("govips flip", err)
-		}
+	if err := img.AutoRotate(); err != nil {
+		return tvips.Wrap("govips autorotate", err)
 	}
+	// A private copy: libvips' operation cache may share img with other requests.
 	if err := img.RemoveOrientation(); err != nil {
 		return tvips.Wrap("govips remove orientation", err)
 	}
-	// Without libexif, libvips saves the Exif and XMP blocks as loaded.
-	exif := img.GetBlob("exif-data")
-	if e, ok := exifOrientation(exif); ok {
-		upright := append([]byte(nil), exif...)
-		e.set(upright, 1)
-		setBlob(img, "exif-data", upright)
-	}
-	xmp := img.GetBlob("xmp-data")
-	if _, at := xmpOrientation(xmp); at >= 0 {
-		upright := append([]byte(nil), xmp...)
-		upright[at] = '1'
-		setBlob(img, "xmp-data", upright)
+	// The Exif thumbnail is still turned as stored.
+	removeField(img, "jpeg-thumbnail-data")
+	// libvips updates the Exif block when it saves, but not the XMP packet.
+	if v, start, end := xmpOrientation(BlobPrefix(img, "xmp-data", maxXMPBytes)); v > 1 {
+		xmp := img.GetBlob("xmp-data")
+		setBlob(img, "xmp-data", slices.Concat(xmp[:start], []byte("1"), xmp[end:]))
 	}
 	return nil
 }

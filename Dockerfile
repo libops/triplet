@@ -17,6 +17,8 @@ ARG \
     CURL_VERSION=8.14.1-2+deb13u7 \
     # renovate: datasource=deb depName=libcgif-dev versioning=deb
     LIBCGIF_DEV_VERSION=0.5.0-1 \
+    # renovate: datasource=deb depName=libexif-dev versioning=deb
+    LIBEXIF_DEV_VERSION=0.6.25-1+deb13u1 \
     # renovate: datasource=deb depName=libexpat1-dev versioning=deb
     LIBEXPAT1_DEV_VERSION=2.9.0-1~deb13u1 \
     # renovate: datasource=deb depName=libglib2.0-dev versioning=deb
@@ -52,6 +54,7 @@ RUN NINJA_BUILD_VERSION_HACK="${NINJA_BUILD_VERSION}$([ "${TARGETARCH}" = "arm64
     ca-certificates="${CA_CERTIFICATES_VERSION}" \
     curl="${CURL_VERSION}" \
     libcgif-dev="${LIBCGIF_DEV_VERSION}" \
+    libexif-dev="${LIBEXIF_DEV_VERSION}" \
     libexpat1-dev="${LIBEXPAT1_DEV_VERSION}" \
     libglib2.0-dev="${LIBGLIB2_0_DEV_VERSION}" \
     libimagequant-dev="${LIBIMAGEQUANT_DEV_VERSION}" \
@@ -79,7 +82,7 @@ RUN curl -fsSL -o vips.tar.xz "https://github.com/libvips/libvips/releases/downl
     -Dintrospection=disabled \
     -Dcfitsio=disabled \
     -Dcgif=enabled \
-    -Dexif=disabled \
+    -Dexif=enabled \
     -Dfftw=disabled \
     -Dfontconfig=disabled \
     -Darchive=disabled \
@@ -159,6 +162,8 @@ ARG \
     RUNTIME_CA_CERTIFICATES_VERSION=20250419+deb13u1 \
     # renovate: datasource=deb depName=libcgif0 versioning=deb
     LIBCGIF0_VERSION=0.5.0-1 \
+    # renovate: datasource=deb depName=libexif12 versioning=deb
+    LIBEXIF12_VERSION=0.6.25-1+deb13u1 \
     # renovate: datasource=deb depName=libexpat1 versioning=deb
     LIBEXPAT1_VERSION=2.9.0-1~deb13u1 \
     # renovate: datasource=deb depName=libglib2.0-0t64 versioning=deb
@@ -189,6 +194,7 @@ ARG \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates="${RUNTIME_CA_CERTIFICATES_VERSION}" \
     libcgif0="${LIBCGIF0_VERSION}" \
+    libexif12="${LIBEXIF12_VERSION}" \
     libexpat1="${LIBEXPAT1_VERSION}" \
     libglib2.0-0t64="${LIBGLIB2_0_0T64_VERSION}" \
     libimagequant0="${LIBIMAGEQUANT0_VERSION}" \
