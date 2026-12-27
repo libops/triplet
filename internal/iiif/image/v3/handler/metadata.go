@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"encoding/xml"
@@ -15,11 +16,10 @@ import (
 )
 
 const (
-	maxXMPBytes  = 1 << 20
-	maxXMPDepth  = 32
-	maxPNGChunks = 64
-	rdfNS        = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-	xmpRightsNS  = "http://ns.adobe.com/xap/1.0/rights/"
+	maxXMPBytes = 1 << 20
+	maxXMPDepth = 32
+	rdfNS       = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+	xmpRightsNS = "http://ns.adobe.com/xap/1.0/rights/"
 )
 
 // mmPerPixel returns the pixel size the file declares, or 0 when it declares
@@ -66,34 +66,35 @@ func pngPixelsPerMM(path string) (float64, float64) {
 		return 0, 0
 	}
 	defer f.Close()
+	r := bufio.NewReader(f)
 	var sig [8]byte
-	if _, err := io.ReadFull(f, sig[:]); err != nil || string(sig[:]) != "\x89PNG\r\n\x1a\n" {
+	if _, err := io.ReadFull(r, sig[:]); err != nil || string(sig[:]) != "\x89PNG\r\n\x1a\n" {
 		return 0, 0
 	}
-	for range maxPNGChunks {
+	// No limit needed: libvips has already read these chunks to open the image.
+	for {
 		var head [8]byte
-		if _, err := io.ReadFull(f, head[:]); err != nil {
+		if _, err := io.ReadFull(r, head[:]); err != nil {
 			return 0, 0
 		}
-		size := int64(binary.BigEndian.Uint32(head[:4]))
+		size := int(binary.BigEndian.Uint32(head[:4]))
 		switch string(head[4:]) {
 		case "IDAT", "IEND":
 			return 0, 0
 		case "pHYs":
 			var phys [9]byte
-			if size != int64(len(phys)) {
+			if size != len(phys) {
 				return 0, 0
 			}
-			if _, err := io.ReadFull(f, phys[:]); err != nil || phys[8] != 1 {
+			if _, err := io.ReadFull(r, phys[:]); err != nil || phys[8] != 1 {
 				return 0, 0
 			}
 			return float64(binary.BigEndian.Uint32(phys[:4])) / 1000, float64(binary.BigEndian.Uint32(phys[4:8])) / 1000
 		}
-		if _, err := f.Seek(size+4, io.SeekCurrent); err != nil {
+		if _, err := r.Discard(size + 4); err != nil {
 			return 0, 0
 		}
 	}
-	return 0, 0
 }
 
 // webStatementRights returns the normalized xmpRights:WebStatement URI of an

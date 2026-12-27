@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -148,6 +149,16 @@ func pngWithPHYs(t *testing.T, x, y uint32, unit byte) []byte {
 	return append(append(append([]byte{}, b[:afterIHDR]...), chunk...), b[afterIHDR:]...)
 }
 
+// withPNGText inserts n text chunks after the header.
+func withPNGText(b []byte, n int) []byte {
+	const afterIHDR = 8 + 25
+	data := "tEXtComment\x00" + strings.Repeat("x", 100)
+	chunk := binary.BigEndian.AppendUint32(nil, uint32(len(data)-4))
+	chunk = append(chunk, data...)
+	chunk = binary.BigEndian.AppendUint32(chunk, crc32.ChecksumIEEE(chunk[4:]))
+	return slices.Concat(b[:afterIHDR], bytes.Repeat(chunk, n), b[afterIHDR:])
+}
+
 func TestMMPerPixel(t *testing.T) {
 	cases := []struct {
 		name string
@@ -168,6 +179,7 @@ func TestMMPerPixel(t *testing.T) {
 		{"jpeg aspect ratio only", "a.jpg", jfifJPEG(t, 0, 1, 1), 0},
 		{"png pixels per metre", "a.png", pngWithPHYs(t, 10000, 10000, 1), 0.1},
 		{"png 100 dpi", "a.png", pngWithPHYs(t, 3937, 3937, 1), 0.2540005},
+		{"png after many text chunks", "a.png", withPNGText(pngWithPHYs(t, 10000, 10000, 1), 1000), 0.1},
 		{"png unknown unit", "a.png", pngWithPHYs(t, 3000, 3000, 0), 0},
 		{"png without pHYs", "a.png", pngWithPHYs(t, 0, 0, 0), 0},
 		{"png non-square pixels", "a.png", pngWithPHYs(t, 10000, 5000, 1), 0},
