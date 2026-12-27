@@ -396,7 +396,7 @@ func (h *Handler) readSourceInfo(ctx context.Context, identifier string) (source
 		info.mmPerPixel = mmPerPixel(img, path)
 	}
 	if h.infoMetadata.RightsFromWebStatement {
-		info.rights = webStatementRights(img.GetBlob("xmp-data"))
+		info.rights = webStatementRights(pipeline.BlobPrefix(img, "xmp-data", maxXMPBytes))
 	}
 	if h.infoCacheEnabled && cacheableMeta {
 		h.infoCacheMu.Lock()

@@ -92,9 +92,6 @@ func pngPixelsPerMM(path string) (float64, float64) {
 // webStatementRights returns the normalized xmpRights:WebStatement URI of an
 // XMP packet, or "" when it is absent or not a recognised license URI.
 func webStatementRights(xmp []byte) string {
-	if len(xmp) > maxXMPBytes {
-		xmp = xmp[:maxXMPBytes]
-	}
 	// Cheap filter: most packets never mention it.
 	if !bytes.Contains(xmp, []byte("WebStatement")) {
 		return ""

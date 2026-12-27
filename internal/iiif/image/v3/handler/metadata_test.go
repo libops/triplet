@@ -16,6 +16,7 @@ import (
 
 	gv "github.com/davidbyttow/govips/v2/vips"
 	"github.com/libops/triplet/internal/cache"
+	"github.com/libops/triplet/internal/iiif/image/v3/pipeline"
 	"github.com/libops/triplet/internal/iiif/image/v3/schema"
 	"github.com/libops/triplet/internal/iiif/image/v3/types"
 )
@@ -209,6 +210,51 @@ func TestWebStatementRights(t *testing.T) {
 				t.Fatalf("webStatementRights = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestBlobPrefix(t *testing.T) {
+	xmp := xmpPacket(strings.Repeat(" ", 5000))
+	path := filepath.Join(t.TempDir(), "a.tif")
+	if err := os.WriteFile(path, buildTIFF(tiffSpec{xmp: xmp}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	img, err := gv.LoadImageFromFileDirect(path, gv.NewImportParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer img.Close()
+	for _, tc := range []struct {
+		name  string
+		limit int
+		want  string
+	}{
+		{"xmp-data", 1000, xmp[:1000]},
+		{"xmp-data", len(xmp), xmp},
+		{"xmp-data", len(xmp) + 1, xmp},
+		{"no-such-field", 1000, ""},
+		{"width", 1000, ""},
+	} {
+		if got := pipeline.BlobPrefix(img, tc.name, tc.limit); string(got) != tc.want {
+			t.Errorf("BlobPrefix(%q, %d) = %d bytes, want %d", tc.name, tc.limit, len(got), len(tc.want))
+		}
+	}
+}
+
+func TestInfoJSONRightsFromOversizedXMP(t *testing.T) {
+	const statement = `<rdf:Description xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/" xmpRights:WebStatement="https://creativecommons.org/licenses/by/3.0/igo/"/>`
+	padding := strings.Repeat(" ", maxXMPBytes)
+	srv, root := setupTestServerWithInfoMetadata(t, cache.Noop{}, nil, "", types.InfoMetadata{RightsFromWebStatement: true})
+	defer srv.Close()
+	for _, tc := range []struct{ name, xmp, want string }{
+		{"before.tif", xmpPacket(statement + padding), "http://creativecommons.org/licenses/by/3.0/igo/"},
+		{"after.tif", xmpPacket(padding + statement), ""},
+	} {
+		writeTIFF(t, root, tc.name, tiffSpec{xmp: tc.xmp})
+		doc, _ := getInfo(t, srv.URL, tc.name)
+		if rights, _ := doc["rights"].(string); rights != tc.want {
+			t.Errorf("%s: rights = %q, want %q", tc.name, rights, tc.want)
+		}
 	}
 }
 

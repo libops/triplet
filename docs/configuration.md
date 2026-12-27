@@ -243,10 +243,12 @@ with unit 0), or non-square pixels. Image API 3.0 requires `id` and `type` on
 every service object, which the annex predates, so Triplet adds both.
 `info_rights_from_web_statement` reads the XMP `xmpRights:WebStatement` (the
 IPTC "Web Statement of Rights") and publishes it as `rights` only when it is a
-Creative Commons license or public domain URI or a RightsStatements.org
-statement URI. The Image API 3.0 defines these URIs with `http`, so `https`
-spellings and a missing trailing slash are normalized. Any other value, such as
-a link to a terms page, leaves `rights` unset.
+Creative Commons license or public domain URI (including jurisdiction ports
+such as `by/2.5/scotland` and `by/3.0/igo`, and retired licenses) or a
+RightsStatements.org statement URI. Only the first 1 MiB of the XMP is read.
+The Image API 3.0 defines these URIs with `http`, so `https` spellings and a
+missing trailing slash are normalized. Any other value, such as a link to a
+terms page, leaves `rights` unset.
 
 Both options read the source file and are independent of `color_management`,
 which only decides what metadata derivatives keep. With `normalize` or `none`,
