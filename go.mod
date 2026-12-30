@@ -3,7 +3,7 @@ module github.com/libops/triplet
 go 1.26.2
 
 require (
-	github.com/davidbyttow/govips/v2 v2.20.0
+	github.com/davidbyttow/govips/v2 v2.21.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/libops/iiif-spec v0.3.0
 	github.com/prometheus/client_golang v1.25.0
@@ -26,5 +26,3 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
-
-replace github.com/davidbyttow/govips/v2 => github.com/libops/govips/v2 v2.0.0-20260429094915-ee9c36250135
