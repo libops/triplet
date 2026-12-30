@@ -390,7 +390,8 @@ func (h *Handler) readSourceInfo(ctx context.Context, identifier string) (source
 		return sourceInfo{}, fmt.Errorf("vips load %q size=%d content_type=%q mod_time=%s: %w", path, meta.Size, meta.ContentType, meta.ModTime.Format(time.RFC3339Nano), err)
 	}
 	defer img.Close()
-	info := sourceInfo{width: img.Width(), height: img.Height()}
+	width, height := pipeline.DisplaySize(img, path)
+	info := sourceInfo{width: width, height: height}
 	if err := pipeline.CheckSourcePixels(info.width, info.height, h.maxSourcePixels); err != nil {
 		return sourceInfo{}, err
 	}
