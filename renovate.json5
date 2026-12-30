@@ -14,7 +14,4 @@
       ],
     },
   ],
-  ignoreDeps: [
-    'github.com/libops/govips/v2',
-  ],
 }
